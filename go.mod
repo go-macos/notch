@@ -1,6 +1,6 @@
 module github.com/go-macos/notch
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/go-hamadryad/hamadryad v0.17.0
