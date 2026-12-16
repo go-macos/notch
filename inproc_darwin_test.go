@@ -185,7 +185,14 @@ func TestAbandonedHopNeverRuns(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	MainHopTimeout = 60 * time.Millisecond
-	err := runOnMain(func() { ran.Store(true) })
+	res := make(chan error, 1)
+	go func() { res <- runOnMain(func() { ran.Store(true) }) }()
+	var err error
+	select {
+	case err = <-res:
+	case <-time.After(5 * time.Second): // a hop that waits for a call nobody runs
+		t.Fatal("runOnMain never gave up on a call the main thread had not started")
+	}
 	if !errors.Is(err, ErrNoMainLoop) {
 		t.Fatalf("got %v, want ErrNoMainLoop", err)
 	}
