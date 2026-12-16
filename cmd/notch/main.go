@@ -26,6 +26,36 @@ var osExit = os.Exit
 // It is a variable so tests replace it.
 var withLoop = runWithLoop
 
+// panel is the part of *notch.Panel the show command drives; the seam lets the
+// tests make each call fail, which a real window server never does on demand.
+type panel interface {
+	Expand() error
+	Info() (notch.Info, error)
+	Close() error
+}
+
+var (
+	screens  = notch.Screens
+	newPanel = func(o notch.Options) (panel, error) {
+		p, err := notch.New(o)
+		if err != nil {
+			return nil, err
+		}
+		return p, nil
+	}
+)
+
+// finish ends the process with fn's verdict: silent 0, or the error on stderr
+// and 1. runWithLoop calls it from the goroutine that ran fn.
+func finish(stderr io.Writer, err error) {
+	if err != nil {
+		fmt.Fprintln(stderr, "notch:", err)
+		osExit(1)
+		return
+	}
+	osExit(0)
+}
+
 func main() {
 	if err := RootCmd().Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "notch:", err)
@@ -53,7 +83,7 @@ func infoCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return withLoop(func() error {
-				scs, err := notch.Screens()
+				scs, err := screens()
 				if err != nil {
 					return err
 				}
@@ -123,7 +153,7 @@ stays until interrupted.`,
 			defer stop()
 			out := cmd.OutOrStdout()
 			return withLoop(func() error {
-				p, err := notch.New(o)
+				p, err := newPanel(o)
 				if err != nil {
 					return err
 				}

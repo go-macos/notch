@@ -3,7 +3,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"runtime"
 
@@ -22,12 +21,7 @@ func runWithLoop(fn func() error) error {
 	runtime.LockOSThread()
 	objc.App() // creates the application on the main thread
 	go func() {
-		if err := fn(); err != nil {
-			fmt.Fprintln(os.Stderr, "notch:", err)
-			osExit(1)
-			return
-		}
-		osExit(0)
+		finish(os.Stderr, fn())
 	}()
 	objc.RunApp(accessory)
 	return nil

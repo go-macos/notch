@@ -229,9 +229,8 @@ func (o Options) Validate() error {
 }
 
 func validateContent(c Content) error {
-	if c == nil {
-		return nil
-	}
+	// A nil Content fails the assertion (ok is false), so it needs no guard
+	// of its own; TestValidateContentRunsValidator pins that.
 	if v, ok := c.(interface{ Validate() error }); ok {
 		return v.Validate()
 	}
