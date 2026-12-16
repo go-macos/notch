@@ -66,6 +66,11 @@ var (
 			objc.Sel("initWithContentRect:styleMask:backing:defer:"),
 			toNS(r), styleBorderless|styleNonactivating, backingBuffered, false)
 	}
+	releaseWindow = func(w objc.ID) {
+		w.Send(objc.Sel("orderOut:"), objc.ID(0))
+		w.Send(objc.Sel("close"))
+		w.Send(objc.Sel("release"))
+	}
 	ensure    = ensureClass
 	readAll   = readScreens
 	appExists = func() bool { return objc.App() != 0 }
@@ -166,10 +171,18 @@ func runOnMain(fn func()) error {
 		fn()
 		return nil
 	}
-	var abandoned atomic.Bool
+	// One state decides who owns fn: the main thread claims it to run, the
+	// caller claims it to give up. Whoever loses does nothing, so fn never runs
+	// after runOnMain has reported that it did not.
+	const (
+		pending = iota
+		running
+		abandoned
+	)
+	var state atomic.Int32
 	done := make(chan struct{})
 	queued := func() {
-		if abandoned.Load() {
+		if !state.CompareAndSwap(pending, running) {
 			return
 		}
 		fn()
@@ -186,8 +199,13 @@ func runOnMain(fn func()) error {
 	case <-done:
 		return nil
 	case <-time.After(MainHopTimeout):
-		abandoned.Store(true)
-		return ErrNoMainLoop
+		if state.CompareAndSwap(pending, abandoned) {
+			return ErrNoMainLoop
+		}
+		// fn is already running on the main thread: wait for it to finish,
+		// since its effects are about to exist.
+		<-done
+		return nil
 	}
 }
 
@@ -242,9 +260,10 @@ func Screens() ([]Screen, error) {
 
 // Panel is a live notch panel. Its methods are safe from any goroutine.
 type Panel struct {
-	mu     sync.Mutex // guards closed, geo
-	closed bool
-	geo    geometry
+	mu      sync.Mutex // guards closed, closing, geo
+	closed  bool
+	closing bool // a Close is waiting for the main thread
+	geo     geometry
 
 	opts Options
 	hov  hover
@@ -321,7 +340,25 @@ func (p *Panel) level() int {
 	return DefaultLevel
 }
 
-func (p *Panel) create() error {
+// teardown removes the window and its handlers. Main thread only; safe to run
+// twice.
+func (p *Panel) teardown() {
+	dropHandlers(p.tags)
+	p.tags = nil
+	if p.win != 0 {
+		releaseWindow(p.win)
+		p.win = 0
+	}
+}
+
+// create builds the window. A failure after the window exists tears it down
+// again: the caller never receives the panel, so nobody else could.
+func (p *Panel) create() (err error) {
+	defer func() {
+		if err != nil {
+			p.teardown()
+		}
+	}()
 	s, err := p.pick()
 	if err != nil {
 		return err
@@ -558,28 +595,27 @@ func (p *Panel) alive() error {
 // Close removes the panel. A second Close reports [ErrClosed].
 func (p *Panel) Close() error {
 	p.mu.Lock()
-	if p.closed {
+	if p.closed || p.closing {
 		p.mu.Unlock()
 		return ErrClosed
 	}
-	p.closed = true
+	p.closing = true
 	p.mu.Unlock()
+	err := runOnMain(func() { objc.AutoreleasePool(p.teardown) })
+	p.mu.Lock()
+	p.closing = false
+	p.closed = err == nil
+	p.mu.Unlock()
+	if err != nil {
+		// The window is still there and the panel still works: Close may be
+		// called again once the main loop runs.
+		return err
+	}
 	close(p.stop)
 	panelsMu.Lock()
 	delete(panels, p)
 	panelsMu.Unlock()
-	return runOnMain(func() {
-		objc.AutoreleasePool(func() {
-			dropHandlers(p.tags)
-			p.tags = nil
-			if p.win != 0 {
-				p.win.Send(objc.Sel("orderOut:"), objc.ID(0))
-				p.win.Send(objc.Sel("close"))
-				p.win.Send(objc.Sel("release"))
-				p.win = 0
-			}
-		})
-	})
+	return nil
 }
 
 // poll samples the pointer and feeds the portable [hover] policy.
