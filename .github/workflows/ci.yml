@@ -1,0 +1,164 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # A workflow that fails to PARSE reports nothing at all: no jobs run, no
+  # checks appear. This is the only lane that would notice.
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: actionlint
+        run: |
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          ./actionlint -color
+
+  gofmt:
+    name: gofmt + tidy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::these files are not gofmt-clean:"; echo "$unformatted"
+            exit 1
+          fi
+      - name: go.mod is tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+      - name: govulncheck (darwin and linux build graphs)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          GOOS=darwin CGO_ENABLED=0 govulncheck ./...
+          GOOS=linux CGO_ENABLED=0 govulncheck ./...
+
+  # The parser is fuzzed for a short while on every change; the committed corpus
+  # under testdata/fuzz is replayed by every plain `go test`.
+  fuzz:
+    name: fuzz ParseContent
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+      - run: CGO_ENABLED=0 go test -fuzz '^FuzzParseContent$' -fuzztime 30s .
+
+  # The real AppKit lane. The live suite starts the built command, which really
+  # puts a panel at the top of the runner's screen and removes it again. If the
+  # runner has no window server every live test SKIPS, and the portable suite
+  # still runs.
+  darwin:
+    name: darwin (CGO=0, real AppKit)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+      - run: CGO_ENABLED=0 go vet ./...
+      - run: CGO_ENABLED=0 go build ./...
+      - name: Test (portable + live)
+        run: CGO_ENABLED=0 go test -count=1 -v ./...
+      - name: Coverage
+        run: CGO_ENABLED=0 go test -count=1 -coverprofile=cover.out .
+      # The gate is on the PORTABLE files, by SHAPE: the platform suffixes are
+      # Go's own vocabulary, so a new portable file is gated the day it is
+      # written. The AppKit bindings are exercised through the built command, a
+      # separate process that go test cannot measure.
+      - name: 100% coverage gate on the portable files
+        shell: bash
+        run: |
+          go tool cover -func=cover.out \
+            | grep -vE '_(darwin|linux|android|windows|js|other)\.go:' \
+            | grep -v '^total:' > portable.txt || true
+          cat portable.txt
+          if [ ! -s portable.txt ]; then
+            echo "::error::no portable files were measured at all; the filter is wrong"; exit 1
+          fi
+          if grep -v '100\.0%' portable.txt; then
+            echo "::error::the portable files are below 100% (lines above)"; exit 1
+          fi
+
+  # Every non-darwin platform must COMPILE and answer ErrUnsupported rather than
+  # failing to build: a consumer cross-compiles this without thinking about it.
+  cross:
+    name: cross ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: linux, goarch: riscv64 }
+          - { goos: windows, goarch: amd64 }
+          - { goos: windows, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: android, goarch: arm64 }
+          - { goos: js, goarch: wasm }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+      - run: CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build ./...
+      - run: CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go vet ./...
+
+  linux:
+    name: linux (stubs + full coverage)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+      - run: CGO_ENABLED=0 go test -count=1 ./...
+      - run: CGO_ENABLED=0 go test -count=1 -coverprofile=cover.out .
+      # Off darwin all that exists is the portable files plus the stubs, and both
+      # are reachable from a test: no excuse for anything uncovered.
+      - name: 100% coverage gate on EVERYTHING that exists off darwin
+        shell: bash
+        run: |
+          go tool cover -func=cover.out | tee full.txt
+          if grep -v '100\.0%' full.txt | grep -v '^total:'; then
+            echo "::error::below 100% on linux (lines above)"; exit 1
+          fi
+
+  windows:
+    name: windows (stubs)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+      - run: go test -count=1 ./...
+        env:
+          CGO_ENABLED: 0
