@@ -51,13 +51,37 @@ var (
 
 type edgeInsets struct{ Top, Left, Bottom, Right float64 }
 
+// Seams over the objc calls that cannot fail on a healthy system, so a test can
+// force each refusal path. Production values are the real calls.
+var (
+	loadFrameworks = func() error { return objc.Load(objc.AppKit, objc.Foundation) }
+	registerTarget = func(methods []objc.MethodDef) (objc.Class, error) {
+		return objc.RegisterClass("GoMacOSNotchTarget", objc.GetClass("NSObject"), methods)
+	}
+	newTarget = func(cls objc.Class) objc.ID {
+		return objc.ID(cls).Send(objc.Sel("alloc")).Send(objc.Sel("init"))
+	}
+	allocWindow = func(r Rect) objc.ID {
+		return objc.ClassID("NSPanel").Send(objc.Sel("alloc")).Send(
+			objc.Sel("initWithContentRect:styleMask:backing:defer:"),
+			toNS(r), styleBorderless|styleNonactivating, backingBuffered, false)
+	}
+	ensure    = ensureClass
+	readAll   = readScreens
+	appExists = func() bool { return objc.App() != 0 }
+)
+
 func ensureClass() error {
-	classOnce.Do(func() {
-		if err := objc.Load(objc.AppKit, objc.Foundation); err != nil {
-			classErr = fmt.Errorf("notch: loading AppKit: %w", err)
-			return
+	classOnce.Do(func() { classErr = buildClass() })
+	return classErr
+}
+
+func buildClass() error {
+	{
+		if err := loadFrameworks(); err != nil {
+			return fmt.Errorf("notch: loading AppKit: %w", err)
 		}
-		cls, err := objc.RegisterClass("GoMacOSNotchTarget", objc.GetClass("NSObject"), []objc.MethodDef{
+		cls, err := registerTarget([]objc.MethodDef{
 			{Cmd: selFire, Fn: func(_ objc.ID, _ objc.SEL, sender objc.ID) {
 				fire(int(sender.Send(objc.Sel("tag"))))
 			}},
@@ -81,24 +105,22 @@ func ensureClass() error {
 			}},
 		})
 		if err != nil {
-			classErr = fmt.Errorf("notch: registering the support class: %w", err)
-			return
+			return fmt.Errorf("notch: registering the support class: %w", err)
 		}
 		if cls == 0 {
-			classErr = ErrNoClass
-			return
+			return ErrNoClass
 		}
-		target = objc.ID(cls).Send(objc.Sel("alloc")).Send(objc.Sel("init"))
-		if target == 0 {
-			classErr = ErrNoClass
-			return
+		t := newTarget(cls)
+		if t == 0 {
+			return ErrNoClass
 		}
+		target = t
 		target.Send(objc.Sel("retain")) // never released: AppKit may still message it
 		nc := objc.ClassID("NSNotificationCenter").Send(objc.Sel("defaultCenter"))
 		nc.Send(objc.Sel("addObserver:selector:name:object:"), target, selScreens,
 			objc.NSString("NSApplicationDidChangeScreenParametersNotification"), objc.ID(0))
-	})
-	return classErr
+		return nil
+	}
 }
 
 func addHandler(fn func()) int {
@@ -137,7 +159,7 @@ func onMainThread() bool {
 // waitUntilDone:YES against a main thread that runs no loop blocks for ever
 // with nothing of this package on the stack.
 func runOnMain(fn func()) error {
-	if err := ensureClass(); err != nil {
+	if err := ensure(); err != nil {
 		return err
 	}
 	if onMainThread() {
@@ -179,7 +201,7 @@ func toNS(r Rect) objc.NSRect {
 
 // readScreens reads every NSScreen. Main thread only.
 func readScreens() ([]Screen, error) {
-	if objc.App() == 0 {
+	if !appExists() {
 		return nil, ErrNoApplication
 	}
 	arr := objc.ClassID("NSScreen").Send(objc.Sel("screens"))
@@ -211,7 +233,7 @@ func Screens() ([]Screen, error) {
 		rerr error
 	)
 	if err := runOnMain(func() {
-		objc.AutoreleasePool(func() { out, rerr = readScreens() })
+		objc.AutoreleasePool(func() { out, rerr = readAll() })
 	}); err != nil {
 		return nil, err
 	}
@@ -275,7 +297,7 @@ func New(o Options) (*Panel, error) {
 
 // pick resolves the screen the panel lives on. Main thread only.
 func (p *Panel) pick() (Screen, error) {
-	scs, err := readScreens()
+	scs, err := readAll()
 	if err != nil {
 		return Screen{}, err
 	}
@@ -305,10 +327,7 @@ func (p *Panel) create() error {
 		return err
 	}
 	g := p.frames(s)
-	cls := objc.ClassID("NSPanel")
-	p.win = cls.Send(objc.Sel("alloc")).Send(
-		objc.Sel("initWithContentRect:styleMask:backing:defer:"),
-		toNS(g.collapsed), styleBorderless|styleNonactivating, backingBuffered, false)
+	p.win = allocWindow(g.collapsed)
 	if p.win == 0 {
 		return ErrNoWindow
 	}
