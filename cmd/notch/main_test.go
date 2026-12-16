@@ -78,7 +78,15 @@ func TestInfoBody(t *testing.T) {
 		c.SetArgs(args)
 		c.SetOut(&bytes.Buffer{})
 		c.SetErr(&bytes.Buffer{})
-		if err := c.Execute(); err == nil {
+		res := make(chan error, 1)
+		go func() { res <- c.Execute() }()
+		var err error
+		select {
+		case err = <-res:
+		case <-time.After(5 * time.Second): // a hop that never gives up
+			t.Fatalf("%v: no answer from a main thread that runs no loop", args)
+		}
+		if err == nil {
 			// Only an environment with a working window server and main loop
 			// gets here, and live_darwin_test.go covers that one.
 			t.Logf("%v succeeded in-process", args)

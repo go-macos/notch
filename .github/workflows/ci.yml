@@ -90,8 +90,8 @@ jobs:
         run: CGO_ENABLED=0 go test -count=1 -coverprofile=cover.out .
       # The gate is on the PORTABLE files, by SHAPE: the platform suffixes are
       # Go's own vocabulary, so a new portable file is gated the day it is
-      # written. The AppKit bindings are exercised through the built command, a
-      # separate process that go test cannot measure.
+      # written. The AppKit bindings are not in this gate: they are exercised in
+      # process by the darwin lane (inproc_darwin_test.go) and live.
       - name: 100% coverage gate on the portable files
         shell: bash
         run: |

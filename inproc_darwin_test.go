@@ -185,7 +185,14 @@ func TestAbandonedHopNeverRuns(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	MainHopTimeout = 60 * time.Millisecond
-	err := runOnMain(func() { ran.Store(true) })
+	res := make(chan error, 1)
+	go func() { res <- runOnMain(func() { ran.Store(true) }) }()
+	var err error
+	select {
+	case err = <-res:
+	case <-time.After(5 * time.Second): // a hop that waits for a call nobody runs
+		t.Fatal("runOnMain never gave up on a call the main thread had not started")
+	}
 	if !errors.Is(err, ErrNoMainLoop) {
 		t.Fatalf("got %v, want ErrNoMainLoop", err)
 	}
@@ -424,5 +431,61 @@ func TestClosedPanelRefusesEverything(t *testing.T) {
 	}
 	if _, err := p.Info(); !errors.Is(err, ErrClosed) {
 		t.Errorf("Info: %v, want ErrClosed", err)
+	}
+}
+
+// countReleases wraps releaseWindow and counts the windows it frees.
+func countReleases(t *testing.T) *atomic.Int32 {
+	var n atomic.Int32
+	orig := releaseWindow
+	swap(t, &releaseWindow, func(w objc.ID) { n.Add(1); orig(w) })
+	return &n
+}
+
+func TestFailedCreateFreesItsWindow(t *testing.T) {
+	useScreens(t, []Screen{plainScreen()}, nil)
+	n := countReleases(t)
+	if _, err := New(Options{Virtual: true, Left: symbolContent{noSuchSymbol}}); !errors.Is(err, ErrNoSymbol) {
+		t.Fatalf("got %v, want ErrNoSymbol", err)
+	}
+	if n.Load() != 1 {
+		t.Fatalf("released %d windows, want 1", n.Load())
+	}
+}
+
+func TestTimedOutHopNeverRunsAfterTheErrorOrIsWaitedFor(t *testing.T) {
+	swap(t, &MainHopTimeout, 50*time.Millisecond)
+	var ran atomic.Bool
+	err := runOnMain(func() { time.Sleep(150 * time.Millisecond); ran.Store(true) })
+	if (err == nil) != ran.Load() {
+		t.Fatalf("err %v but ran %v: a reported failure must mean it never ran", err, ran.Load())
+	}
+	time.Sleep(300 * time.Millisecond)
+	if err != nil && ran.Load() {
+		t.Fatal("a call reported as failed ran later")
+	}
+}
+
+func TestTimedOutCloseCanBeRetried(t *testing.T) {
+	useScreens(t, []Screen{plainScreen()}, nil)
+	n := countReleases(t)
+	p, err := New(Options{Virtual: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := ensure
+	failEnsure(t)
+	if err := p.Close(); !errors.Is(err, errBoom) {
+		t.Fatalf("first Close: %v, want errBoom", err)
+	}
+	ensure = good
+	if err := p.Close(); err != nil {
+		t.Fatalf("retried Close: %v", err)
+	}
+	if n.Load() != 1 {
+		t.Fatalf("released %d windows, want 1", n.Load())
+	}
+	if err := p.Close(); !errors.Is(err, ErrClosed) {
+		t.Fatalf("third Close: %v, want ErrClosed", err)
 	}
 }
