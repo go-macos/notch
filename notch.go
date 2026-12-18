@@ -141,6 +141,16 @@ func VirtualNotch(s Screen, sz Size) Screen {
 // DefaultVirtualSize approximates a 14-inch MacBook Pro notch.
 var DefaultVirtualSize = Size{Width: 200, Height: 32}
 
+// EarWidths returns the widths of the left and right ears that [Frames] should
+// receive: the content widths unchanged, or both zero when the ears are folded,
+// so that the collapsed frame is exactly the notch, symmetric on both sides.
+func EarWidths(folded bool, left, right float64) (l, r float64) {
+	if folded {
+		return 0, 0
+	}
+	return left, right
+}
+
 // Frames computes the two window frames of a panel: Collapsed spans the left
 // ear, the notch and the right ear, and is as tall as the notch; Expanded hangs
 // down from the notch by contentH, is at least as wide as Collapsed and as wide

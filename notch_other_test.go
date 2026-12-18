@@ -21,11 +21,14 @@ func TestUnsupported(t *testing.T) {
 	var p *Panel
 	for name, err := range map[string]error{
 		"Expand": p.Expand(), "Collapse": p.Collapse(), "Close": p.Close(),
-		"SetBody": p.SetBody(Text{Title: "x"}), "SetEars": p.SetEars(nil, nil),
+		"SetBody": p.SetBody(Text{Title: "x"}), "SetEars": p.SetEars(nil, nil), "SetEarsFolded": p.SetEarsFolded(true),
 	} {
 		if !errors.Is(err, ErrUnsupported) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	if p.EarsFolded() {
+		t.Error("EarsFolded is true with no panel")
 	}
 	if _, err := p.Info(); !errors.Is(err, ErrUnsupported) {
 		t.Error(err)

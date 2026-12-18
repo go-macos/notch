@@ -92,6 +92,21 @@ func TestVirtualNotch(t *testing.T) {
 	}
 }
 
+func TestEarWidthsFolded(t *testing.T) {
+	s := Screen{Frame: Rect{0, 0, 2056, 1329}, Notch: Rect{918, 1297, 220, 32}}
+	if l, r := EarWidths(false, 80, 60); l != 80 || r != 60 {
+		t.Errorf("unfolded = %v, %v", l, r)
+	}
+	l, r := EarWidths(true, 80, 60)
+	col, exp := Frames(s.Frame, s.Notch, l, r, Size{300, 100})
+	if col != s.Notch {
+		t.Errorf("folded collapsed = %+v, want exactly the notch %+v", col, s.Notch)
+	}
+	if exp.Height != 132 || exp.Width != 300 {
+		t.Errorf("folded expanded = %+v", exp)
+	}
+}
+
 func TestFrames(t *testing.T) {
 	s := Measure(macbook())
 	col, exp := Frames(s.Frame, s.Notch, 80, 60, Size{300, 100})
