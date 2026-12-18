@@ -558,14 +558,16 @@ func (p *Panel) SetEarsFolded(folded bool) error {
 			if p.win == 0 || p.earsFolded() == folded {
 				return
 			}
+			// The state is recorded first: with the screen gone it is
+			// applied when the screen returns, and the error is reported.
+			p.mu.Lock()
+			p.folded = folded
+			p.mu.Unlock()
 			s, err := p.pick()
 			if err != nil {
 				lerr = err
 				return
 			}
-			p.mu.Lock()
-			p.folded = folded
-			p.mu.Unlock()
 			g := p.frames(s)
 			f := g.collapsed
 			if p.expanded {

@@ -297,6 +297,12 @@ func TestNewRefusals(t *testing.T) {
 	}
 }
 
+// plainNotchWidth is the width of the virtual notch of plainScreen.
+func plainNotchWidth(t *testing.T) float64 {
+	t.Helper()
+	return VirtualNotch(plainScreen(), Size{}).Notch.Width
+}
+
 func TestEarsFold(t *testing.T) {
 	n := useScreens(t, []Screen{plainScreen()}, nil)
 	p, err := New(Options{Virtual: true, Left: symbolContent{"gear"}, Right: symbolContent{"gear"}, Body: symbolContent{"gear"}})
@@ -308,13 +314,16 @@ func TestEarsFold(t *testing.T) {
 	if p.EarsFolded() {
 		t.Fatal("ears start folded")
 	}
-	// A screen that cannot be read leaves the state alone.
+	// With no screen the error is reported and the request is remembered.
 	good := readAll
 	swap(t, &readAll, func() ([]Screen, error) { return nil, errBoom })
-	if err := p.SetEarsFolded(true); !errors.Is(err, errBoom) || p.EarsFolded() {
+	if err := p.SetEarsFolded(true); !errors.Is(err, errBoom) || !p.EarsFolded() {
 		t.Fatalf("no screen: %v, folded %v", err, p.EarsFolded())
 	}
 	readAll = good
+	if err := p.SetEarsFolded(false); err != nil {
+		t.Fatal(err)
+	}
 	if err := p.SetEarsFolded(true); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +339,8 @@ func TestEarsFold(t *testing.T) {
 	}
 	ensure = goodEnsure
 	folded, _ := p.Info()
-	if !p.EarsFolded() || folded.Frame.Width != open.Frame.Width-40 {
+	if !p.EarsFolded() || folded.Frame.Width != open.Frame.Width-40 ||
+		folded.Frame.Width != plainNotchWidth(t) || folded.Frame.X != open.Frame.X+20 {
 		t.Fatalf("folded %+v, open %+v", folded.Frame, open.Frame)
 	}
 	// An expanded body still drops while folded.
