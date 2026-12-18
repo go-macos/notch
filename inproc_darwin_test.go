@@ -297,6 +297,40 @@ func TestNewRefusals(t *testing.T) {
 	}
 }
 
+func TestEarsFold(t *testing.T) {
+	useScreens(t, []Screen{plainScreen()}, nil)
+	p, err := New(Options{Virtual: true, Left: symbolContent{"gear"}, Right: symbolContent{"gear"}, Body: symbolContent{"gear"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	open, _ := p.Info()
+	if p.EarsFolded() {
+		t.Fatal("ears start folded")
+	}
+	if err := p.SetEarsFolded(true); err != nil {
+		t.Fatal(err)
+	}
+	folded, _ := p.Info()
+	if !p.EarsFolded() || folded.Frame.Width != open.Frame.Width-40 {
+		t.Fatalf("folded %+v, open %+v", folded.Frame, open.Frame)
+	}
+	// An expanded body still drops while folded.
+	if err := p.Expand(); err != nil {
+		t.Fatal(err)
+	}
+	if in, _ := p.Info(); in.Frame.Height <= folded.Frame.Height {
+		t.Fatalf("expanded while folded: %+v", in.Frame)
+	}
+	_ = p.Collapse()
+	if err := p.SetEarsFolded(false); err != nil {
+		t.Fatal(err)
+	}
+	if back, _ := p.Info(); p.EarsFolded() || back.Frame != open.Frame {
+		t.Fatalf("unfolded %+v, open %+v", back.Frame, open.Frame)
+	}
+}
+
 func TestPanelStateGuards(t *testing.T) {
 	n := useScreens(t, []Screen{plainScreen()}, nil)
 	p, err := New(Options{Virtual: true, Body: symbolContent{"gear"}})
@@ -424,6 +458,7 @@ func TestClosedPanelRefusesEverything(t *testing.T) {
 		"SetBody":  p.SetBody(nil),
 		"SetEars":  p.SetEars(nil, nil),
 		"alive":    p.alive(),
+		"Fold":     p.SetEarsFolded(true),
 	} {
 		if !errors.Is(err, ErrClosed) {
 			t.Errorf("%s: %v, want ErrClosed", name, err)

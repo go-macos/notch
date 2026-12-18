@@ -274,6 +274,8 @@ type Panel struct {
 	tags                []int
 	expanded            bool
 	hidden              bool
+
+	folded bool // guarded by mu
 }
 
 // geometry is the part of the panel's layout the pointer poller reads.
@@ -396,7 +398,8 @@ func (p *Panel) create() (err error) {
 
 func (p *Panel) frames(s Screen) geometry {
 	l, r := contentSize(p.opts.Left), contentSize(p.opts.Right)
-	c, e := Frames(s.Frame, s.Notch, l.Width, r.Width, contentSize(p.opts.Body))
+	lw, rw := EarWidths(p.earsFolded(), l.Width, r.Width)
+	c, e := Frames(s.Frame, s.Notch, lw, rw, contentSize(p.opts.Body))
 	return geometry{notch: s.Notch, collapsed: c, expanded: e, expandedNow: p.expanded}
 }
 
@@ -429,11 +432,12 @@ func (p *Panel) layout(s Screen, g geometry) error {
 		}
 	}
 	// Ears sit in the top band, either side of the notch.
-	if c := p.opts.Left; c != nil {
+	folded := p.earsFolded()
+	if c := p.opts.Left; c != nil && !folded {
 		sz := c.Size()
 		keep(p.place(c, Rect{g.collapsed.X - frame.X, frame.Height - nh + (nh-sz.Height)/2, sz.Width, sz.Height}, false))
 	}
-	if c := p.opts.Right; c != nil {
+	if c := p.opts.Right; c != nil && !folded {
 		sz := c.Size()
 		keep(p.place(c, Rect{g.notch.MaxX() - frame.X, frame.Height - nh + (nh-sz.Height)/2, sz.Width, sz.Height}, false))
 	}
@@ -529,6 +533,52 @@ func (p *Panel) setExpanded(on bool) error {
 			}
 		})
 	})
+}
+
+// earsFolded reports the fold state; safe from any goroutine.
+func (p *Panel) earsFolded() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.folded
+}
+
+// EarsFolded reports whether the ears are folded away.
+func (p *Panel) EarsFolded() bool { return p.earsFolded() }
+
+// SetEarsFolded folds (true) or unfolds (false) both ears. Folded, the
+// collapsed strip is exactly the notch, so the menu-bar items the ears covered
+// are visible; an expanded body still drops down. The resize is animated.
+func (p *Panel) SetEarsFolded(folded bool) error {
+	if err := p.alive(); err != nil {
+		return err
+	}
+	var lerr error
+	err := runOnMain(func() {
+		objc.AutoreleasePool(func() {
+			if p.win == 0 || p.earsFolded() == folded {
+				return
+			}
+			p.mu.Lock()
+			p.folded = folded
+			p.mu.Unlock()
+			s, err := p.pick()
+			if err != nil {
+				lerr = err
+				return
+			}
+			g := p.frames(s)
+			f := g.collapsed
+			if p.expanded {
+				f = g.expanded
+			}
+			p.win.Send(objc.Sel("setFrame:display:animate:"), toNS(f), true, true)
+			lerr = p.layout(s, g)
+		})
+	})
+	if err != nil {
+		return err
+	}
+	return lerr
 }
 
 // SetBody replaces the content shown when expanded.

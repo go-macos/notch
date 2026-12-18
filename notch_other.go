@@ -31,6 +31,12 @@ func (*Panel) SetBody(c Content) error {
 	return ErrUnsupported
 }
 
+// SetEarsFolded reports [ErrUnsupported].
+func (*Panel) SetEarsFolded(bool) error { return ErrUnsupported }
+
+// EarsFolded reports false: there is no panel to fold.
+func (*Panel) EarsFolded() bool { return false }
+
 // SetEars reports [ErrUnsupported] after validating both ears.
 func (*Panel) SetEars(left, right Content) error {
 	if err := validateContent(left); err != nil {

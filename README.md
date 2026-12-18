@@ -21,6 +21,16 @@ notch show --body 'menu:Pause|Resume|Quit' --left 'icon:bolt.fill|charging' --ri
 notch show --virtual --expand --json         what AppKit reports about the panel
 ```
 
+## Folding the ears
+
+Ears cover menu-bar items (tray icons, app menus). `Panel.SetEarsFolded(true)`
+shrinks the collapsed strip to exactly the notch, symmetric on both sides, with
+an animated resize; `SetEarsFolded(false)` brings the ears back and
+`EarsFolded()` reads the state. An expanded body still drops down while the
+ears are folded. The geometry is the pure function `EarWidths(folded, left,
+right)` feeding `Frames`, tested on every platform. Binding a key to it is the
+host program's job (see go-macos/notchd).
+
 ## Threading
 
 AppKit wants its main thread. `New` and every method of `*Panel` hop to it
