@@ -558,14 +558,14 @@ func (p *Panel) SetEarsFolded(folded bool) error {
 			if p.win == 0 || p.earsFolded() == folded {
 				return
 			}
-			p.mu.Lock()
-			p.folded = folded
-			p.mu.Unlock()
 			s, err := p.pick()
 			if err != nil {
 				lerr = err
 				return
 			}
+			p.mu.Lock()
+			p.folded = folded
+			p.mu.Unlock()
 			g := p.frames(s)
 			f := g.collapsed
 			if p.expanded {

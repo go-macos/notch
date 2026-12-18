@@ -298,7 +298,7 @@ func TestNewRefusals(t *testing.T) {
 }
 
 func TestEarsFold(t *testing.T) {
-	useScreens(t, []Screen{plainScreen()}, nil)
+	n := useScreens(t, []Screen{plainScreen()}, nil)
 	p, err := New(Options{Virtual: true, Left: symbolContent{"gear"}, Right: symbolContent{"gear"}, Body: symbolContent{"gear"}})
 	if err != nil {
 		t.Fatal(err)
@@ -308,9 +308,27 @@ func TestEarsFold(t *testing.T) {
 	if p.EarsFolded() {
 		t.Fatal("ears start folded")
 	}
+	// A screen that cannot be read leaves the state alone.
+	good := readAll
+	swap(t, &readAll, func() ([]Screen, error) { return nil, errBoom })
+	if err := p.SetEarsFolded(true); !errors.Is(err, errBoom) || p.EarsFolded() {
+		t.Fatalf("no screen: %v, folded %v", err, p.EarsFolded())
+	}
+	readAll = good
 	if err := p.SetEarsFolded(true); err != nil {
 		t.Fatal(err)
 	}
+	// Folding folded ears lays nothing out again.
+	before := n.Load()
+	if err := p.SetEarsFolded(true); err != nil || n.Load() != before {
+		t.Fatalf("second fold: %v, %d reads more", err, n.Load()-before)
+	}
+	goodEnsure := ensure
+	failEnsure(t)
+	if err := p.SetEarsFolded(false); !errors.Is(err, errBoom) {
+		t.Fatalf("no main loop: %v", err)
+	}
+	ensure = goodEnsure
 	folded, _ := p.Info()
 	if !p.EarsFolded() || folded.Frame.Width != open.Frame.Width-40 {
 		t.Fatalf("folded %+v, open %+v", folded.Frame, open.Frame)
