@@ -27,6 +27,9 @@ func TestUnsupported(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	if p.EarsFolded() {
+		t.Error("EarsFolded is true with no panel")
+	}
 	if _, err := p.Info(); !errors.Is(err, ErrUnsupported) {
 		t.Error(err)
 	}
